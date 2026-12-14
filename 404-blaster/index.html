@@ -62,24 +62,28 @@
         }
 
         input[type="text"],
-        input[type="number"] {
+        input[type="number"],
+        select {
             width: 100%;
             padding: 12px;
             border: 2px solid #dee2e6;
             border-radius: 6px;
             font-size: 16px;
+            font-family: inherit;
+            background: white;
             transition: border-color 0.3s;
         }
 
         input[type="text"]:focus,
-        input[type="number"]:focus {
+        input[type="number"]:focus,
+        select:focus {
             outline: none;
             border-color: #667eea;
         }
 
         .form-row {
             display: grid;
-            grid-template-columns: 2fr 1fr;
+            grid-template-columns: 2fr 1fr 1fr;
             gap: 20px;
         }
 
@@ -275,6 +279,13 @@
                         <input type="text" id="baseUrl" placeholder="https://example.com" value="">
                     </div>
                     <div>
+                        <label for="mode">Mode</label>
+                        <select id="mode">
+                            <option value="random">Random path</option>
+                            <option value="media">Media</option>
+                        </select>
+                    </div>
+                    <div>
                         <label for="concurrency">Concurrency</label>
                         <input type="number" id="concurrency" min="1" max="100" value="10">
                     </div>
@@ -331,6 +342,35 @@
             return result;
         }
 
+        // Media hashes always start with "1" and are 41 characters: that prefix plus 40 hex characters.
+        const MEDIA_HASH_HEX_LENGTH = 40;
+
+        function generateMediaHash() {
+            const hex = '0123456789abcdef';
+            let hash = '1';
+            for (let i = 0; i < MEDIA_HASH_HEX_LENGTH; i++) {
+                hash += hex.charAt(Math.floor(Math.random() * hex.length));
+            }
+            return hash;
+        }
+
+        function buildRequestUrl(baseUrl, mode) {
+            if (mode === 'media') {
+                return `${baseUrl}/media_${generateMediaHash()}.jpg?width=2000&format=webply&optimize=medium`;
+            }
+            return `${baseUrl}/${generateRandomString()}`;
+        }
+
+        function escapeHtml(value) {
+            return String(value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;')
+                .replace(/\//g, '&#47;');
+        }
+
         function formatTime(ms) {
             if (ms < 1000) {
                 return `${ms.toFixed(0)}ms`;
@@ -385,7 +425,7 @@
             const downloadTime = perfEntry ? perfEntry.responseEnd - perfEntry.responseStart : 0;
             
             resultDiv.innerHTML = `
-                <div class="result-url">${url}</div>
+                <div class="result-url">${escapeHtml(url)}</div>
                 <div class="result-meta">
                     <span class="result-status ${statusClass}">${statusText}</span>
                     <div class="result-timing">
@@ -443,16 +483,15 @@
                         </details>
                     </div>
                     ` : ''}
-                    ${error ? `<span style="color: #dc3545;">Error: ${error}</span>` : ''}
+                    ${error ? `<span style="color: #dc3545;">Error: ${escapeHtml(error)}</span>` : ''}
                 </div>
             `;
             
             container.insertBefore(resultDiv, container.firstChild);
         }
 
-        async function makeRequest(baseUrl, requestData) {
-            const randomString = generateRandomString();
-            const url = `${baseUrl}/${randomString}`;
+        async function makeRequest(baseUrl, mode, requestData) {
+            const url = buildRequestUrl(baseUrl, mode);
             
             activeRequests++;
             updateStats();
@@ -548,6 +587,7 @@
 
         async function startBlasting() {
             const baseUrl = document.getElementById('baseUrl').value.trim();
+            const mode = document.getElementById('mode').value;
             const concurrency = parseInt(document.getElementById('concurrency').value);
             
             if (!baseUrl) {
@@ -561,6 +601,7 @@
             // Disable controls during blast
             document.getElementById('startBtn').disabled = true;
             document.getElementById('baseUrl').disabled = true;
+            document.getElementById('mode').disabled = true;
             document.getElementById('concurrency').disabled = true;
             
             // Reset request tracking for this blast
@@ -571,7 +612,7 @@
             for (let i = 0; i < concurrency; i++) {
                 const requestData = {};
                 batchRequests.push(requestData);
-                promises.push(makeRequest(cleanUrl, requestData));
+                promises.push(makeRequest(cleanUrl, mode, requestData));
             }
             
             // Wait for all requests to complete
@@ -585,6 +626,7 @@
             // Re-enable controls
             document.getElementById('startBtn').disabled = false;
             document.getElementById('baseUrl').disabled = false;
+            document.getElementById('mode').disabled = false;
             document.getElementById('concurrency').disabled = false;
         }
 
