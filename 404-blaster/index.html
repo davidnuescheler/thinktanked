@@ -371,6 +371,57 @@
                 .replace(/\//g, '&#47;');
         }
 
+        const MODES = ['random', 'media'];
+        const DEFAULT_MODE = 'random';
+        const DEFAULT_CONCURRENCY = 10;
+        const MIN_CONCURRENCY = 1;
+        const MAX_CONCURRENCY = 100;
+        const MAX_BASE_URL_LENGTH = 2048;
+
+        function clampConcurrency(value) {
+            const parsed = parseInt(value, 10);
+            if (!Number.isFinite(parsed)) return DEFAULT_CONCURRENCY;
+            return Math.min(MAX_CONCURRENCY, Math.max(MIN_CONCURRENCY, parsed));
+        }
+
+        function readFormState() {
+            const baseUrl = document.getElementById('baseUrl').value.trim().slice(0, MAX_BASE_URL_LENGTH);
+            const modeValue = document.getElementById('mode').value;
+            const mode = MODES.includes(modeValue) ? modeValue : DEFAULT_MODE;
+            const concurrency = clampConcurrency(document.getElementById('concurrency').value);
+            return { baseUrl, mode, concurrency };
+        }
+
+        function syncUrlFromForm() {
+            const { baseUrl, mode, concurrency } = readFormState();
+            const params = new URLSearchParams();
+            if (baseUrl) params.set('url', baseUrl);
+            if (mode !== DEFAULT_MODE) params.set('mode', mode);
+            if (concurrency !== DEFAULT_CONCURRENCY) params.set('concurrency', String(concurrency));
+
+            const query = params.toString();
+            const next = `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`;
+            const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+            if (next !== current) {
+                history.replaceState(null, '', next);
+            }
+        }
+
+        function loadFormFromUrl() {
+            const params = new URLSearchParams(window.location.search);
+            const baseUrl = (params.get('url') || '').trim().slice(0, MAX_BASE_URL_LENGTH);
+            const modeParam = params.get('mode');
+            const mode = MODES.includes(modeParam) ? modeParam : DEFAULT_MODE;
+            const concurrency = params.has('concurrency')
+                ? clampConcurrency(params.get('concurrency'))
+                : DEFAULT_CONCURRENCY;
+
+            document.getElementById('baseUrl').value = baseUrl;
+            document.getElementById('mode').value = mode;
+            document.getElementById('concurrency').value = String(concurrency);
+            syncUrlFromForm();
+        }
+
         function formatTime(ms) {
             if (ms < 1000) {
                 return `${ms.toFixed(0)}ms`;
@@ -586,14 +637,14 @@
         }
 
         async function startBlasting() {
-            const baseUrl = document.getElementById('baseUrl').value.trim();
-            const mode = document.getElementById('mode').value;
-            const concurrency = parseInt(document.getElementById('concurrency').value);
+            const { baseUrl, mode, concurrency } = readFormState();
             
             if (!baseUrl) {
                 alert('Please enter a base URL');
                 return;
             }
+
+            syncUrlFromForm();
             
             // Remove trailing slash if present
             const cleanUrl = baseUrl.replace(/\/$/, '');
@@ -643,6 +694,13 @@
             totalTime = 0;
             successfulRequests = 0;
             updateStats();
+        }
+
+        loadFormFromUrl();
+        for (const id of ['baseUrl', 'mode', 'concurrency']) {
+            const field = document.getElementById(id);
+            field.addEventListener('input', syncUrlFromForm);
+            field.addEventListener('change', syncUrlFromForm);
         }
     </script>
 </body>
