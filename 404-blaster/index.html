@@ -83,8 +83,14 @@
 
         .form-row {
             display: grid;
-            grid-template-columns: 2fr 1fr 1fr;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
             gap: 20px;
+        }
+
+        .field-hint {
+            margin-top: 8px;
+            color: #6c757d;
+            font-size: 0.9em;
         }
 
         button {
@@ -134,6 +140,13 @@
             font-size: 2em;
             font-weight: bold;
             color: #495057;
+        }
+
+        .stat-note {
+            margin-top: 6px;
+            font-size: 0.85em;
+            color: #6c757d;
+            min-height: 1.2em;
         }
 
         .results {
@@ -273,11 +286,11 @@
 
         <div class="controls">
             <div class="form-group">
+                <label for="baseUrl">Base URL</label>
+                <input type="text" id="baseUrl" placeholder="https://example.com" value="">
+            </div>
+            <div class="form-group">
                 <div class="form-row">
-                    <div>
-                        <label for="baseUrl">Base URL</label>
-                        <input type="text" id="baseUrl" placeholder="https://example.com" value="">
-                    </div>
                     <div>
                         <label for="mode">Mode</label>
                         <select id="mode">
@@ -286,22 +299,37 @@
                         </select>
                     </div>
                     <div>
+                        <label for="requests">Requests</label>
+                        <input type="number" id="requests" min="1" max="10000" step="1" value="10">
+                    </div>
+                    <div>
                         <label for="concurrency">Concurrency</label>
-                        <input type="number" id="concurrency" min="1" max="100" value="10">
+                        <input type="number" id="concurrency" min="1" max="5000" step="1" value="10">
                     </div>
                 </div>
+                <p class="field-hint">Requests is the total to send. Concurrency is how many stay in flight at once.</p>
             </div>
             <button id="startBtn" onclick="startBlasting()">🚀 Start Blasting</button>
         </div>
 
         <div class="stats" id="stats">
             <div class="stat-card">
-                <div class="stat-label">Total Requests</div>
+                <div class="stat-label">Completed</div>
                 <div class="stat-value" id="totalRequests">0</div>
+                <div class="stat-note" id="requestGoal"></div>
             </div>
             <div class="stat-card">
                 <div class="stat-label">In Progress</div>
                 <div class="stat-value" id="inProgress">0</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Peak concurrency</div>
+                <div class="stat-value" id="peakConcurrency">0</div>
+                <div class="stat-note" id="wirePeak" title="Overlap of requestStart to responseEnd. Cross-origin responses need Timing-Allow-Origin."></div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Req/s</div>
+                <div class="stat-value" id="reqRate">0/s</div>
             </div>
             <div class="stat-card">
                 <div class="stat-label">Average Time</div>
@@ -316,7 +344,7 @@
         <div class="results">
             <div class="results-header">
                 <h2>Results</h2>
-                <button class="clear-btn" onclick="clearResults()">Clear</button>
+                <button class="clear-btn" id="clearBtn" onclick="clearResults()">Clear</button>
             </div>
             <div id="resultsContainer">
                 <div class="empty-state">
@@ -332,6 +360,9 @@
         let completedRequests = 0;
         let totalTime = 0;
         let successfulRequests = 0;
+        let peakConcurrency = 0;
+        let runTotal = 0;
+        let runStartedAt = 0;
 
         function generateRandomString(length = 8) {
             const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -373,30 +404,37 @@
 
         const MODES = ['random', 'media'];
         const DEFAULT_MODE = 'random';
+        const DEFAULT_REQUESTS = 10;
         const DEFAULT_CONCURRENCY = 10;
-        const MIN_CONCURRENCY = 1;
-        const MAX_CONCURRENCY = 100;
+        const MIN_COUNT = 1;
+        const MAX_REQUESTS = 10000;
+        const MAX_CONCURRENCY = 5000;
         const MAX_BASE_URL_LENGTH = 2048;
+        const MAX_VISIBLE_RESULTS = 100;
 
-        function clampConcurrency(value) {
+        function clampInt(value, min, max, fallback) {
             const parsed = parseInt(value, 10);
-            if (!Number.isFinite(parsed)) return DEFAULT_CONCURRENCY;
-            return Math.min(MAX_CONCURRENCY, Math.max(MIN_CONCURRENCY, parsed));
+            if (!Number.isFinite(parsed)) return fallback;
+            return Math.min(max, Math.max(min, parsed));
         }
 
         function readFormState() {
             const baseUrl = document.getElementById('baseUrl').value.trim().slice(0, MAX_BASE_URL_LENGTH);
             const modeValue = document.getElementById('mode').value;
             const mode = MODES.includes(modeValue) ? modeValue : DEFAULT_MODE;
-            const concurrency = clampConcurrency(document.getElementById('concurrency').value);
-            return { baseUrl, mode, concurrency };
+            const requests = clampInt(document.getElementById('requests').value, MIN_COUNT, MAX_REQUESTS, DEFAULT_REQUESTS);
+            const concurrency = clampInt(document.getElementById('concurrency').value, MIN_COUNT, MAX_CONCURRENCY, DEFAULT_CONCURRENCY);
+            return { baseUrl, mode, requests, concurrency };
         }
 
         function syncUrlFromForm() {
-            const { baseUrl, mode, concurrency } = readFormState();
+            const { baseUrl, mode, requests, concurrency } = readFormState();
             const params = new URLSearchParams();
             if (baseUrl) params.set('url', baseUrl);
             if (mode !== DEFAULT_MODE) params.set('mode', mode);
+            if (requests !== DEFAULT_REQUESTS || requests !== concurrency) {
+                params.set('requests', String(requests));
+            }
             if (concurrency !== DEFAULT_CONCURRENCY) params.set('concurrency', String(concurrency));
 
             const query = params.toString();
@@ -413,11 +451,16 @@
             const modeParam = params.get('mode');
             const mode = MODES.includes(modeParam) ? modeParam : DEFAULT_MODE;
             const concurrency = params.has('concurrency')
-                ? clampConcurrency(params.get('concurrency'))
+                ? clampInt(params.get('concurrency'), MIN_COUNT, MAX_CONCURRENCY, DEFAULT_CONCURRENCY)
                 : DEFAULT_CONCURRENCY;
+            // Older links only stored concurrency, and that value was also the request count.
+            const requests = params.has('requests')
+                ? clampInt(params.get('requests'), MIN_COUNT, MAX_REQUESTS, DEFAULT_REQUESTS)
+                : (params.has('concurrency') ? concurrency : DEFAULT_REQUESTS);
 
             document.getElementById('baseUrl').value = baseUrl;
             document.getElementById('mode').value = mode;
+            document.getElementById('requests').value = String(requests);
             document.getElementById('concurrency').value = String(concurrency);
             syncUrlFromForm();
         }
@@ -445,15 +488,64 @@
             return 'error';
         }
 
+        function formatRate(rate) {
+            if (!rate) return '0/s';
+            if (rate >= 100) return `${rate.toFixed(0)}/s`;
+            return `${rate.toFixed(1)}/s`;
+        }
+
+        function currentReqPerSec() {
+            if (!runStartedAt || completedRequests === 0) return 0;
+            const elapsed = performance.now() - runStartedAt;
+            if (elapsed <= 0) return 0;
+            return completedRequests / (elapsed / 1000);
+        }
+
         function updateStats() {
             document.getElementById('totalRequests').textContent = completedRequests;
+            document.getElementById('requestGoal').textContent = runTotal ? `of ${runTotal}` : '';
             document.getElementById('inProgress').textContent = activeRequests;
-            
+            document.getElementById('peakConcurrency').textContent = peakConcurrency;
+            document.getElementById('reqRate').textContent = formatRate(currentReqPerSec());
+
             const avgTime = completedRequests > 0 ? totalTime / completedRequests : 0;
             document.getElementById('avgTime').textContent = formatTime(avgTime);
-            
+
             const successRate = completedRequests > 0 ? (successfulRequests / completedRequests * 100) : 0;
             document.getElementById('successRate').textContent = `${successRate.toFixed(1)}%`;
+        }
+
+        function peakOverlap(intervals) {
+            const events = [];
+            for (const [start, end] of intervals) {
+                events.push([start, 1]);
+                events.push([end, -1]);
+            }
+            events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+            let current = 0;
+            let peak = 0;
+            for (const [, delta] of events) {
+                current += delta;
+                if (current > peak) peak = current;
+            }
+            return peak;
+        }
+
+        function measureWirePeak(urls) {
+            const wanted = new Set(urls);
+            const intervals = [];
+            let matched = 0;
+            let detailed = 0;
+            for (const entry of performance.getEntriesByType('resource')) {
+                if (!wanted.has(entry.name)) continue;
+                matched++;
+                if (entry.requestStart > 0 && entry.responseEnd > entry.requestStart) {
+                    detailed++;
+                    intervals.push([entry.requestStart, entry.responseEnd]);
+                }
+            }
+            if (!matched || detailed < matched) return null;
+            return peakOverlap(intervals);
         }
 
         function addResult(url, status, jsStartTime, networkStartTime, endTime, duration, perfEntry, error = null) {
@@ -545,17 +637,13 @@
             const url = buildRequestUrl(baseUrl, mode);
             
             activeRequests++;
+            if (activeRequests > peakConcurrency) peakConcurrency = activeRequests;
             updateStats();
             
             const jsStartTime = new Date();
             let endTime, status, error;
             
             try {
-                // Clear any existing performance entries for this URL
-                if (performance.clearResourceTimings) {
-                    performance.clearResourceTimings();
-                }
-                
                 const response = await fetch(url, { 
                     method: 'GET',
                     mode: 'no-cors' // Use no-cors to avoid CORS errors, timing data still available
@@ -579,8 +667,8 @@
             activeRequests--;
             
             // Get actual network timing from Performance API
-            const perfEntries = performance.getEntriesByType('resource');
-            const perfEntry = perfEntries.find(entry => entry.name === url);
+            const perfEntries = performance.getEntriesByName(url);
+            const perfEntry = perfEntries.length ? perfEntries[perfEntries.length - 1] : null;
             
             let networkStartTime, networkEndTime, networkDuration;
             
@@ -636,49 +724,89 @@
             updateStats();
         }
 
+        function setControlsDisabled(disabled) {
+            for (const id of ['startBtn', 'clearBtn', 'baseUrl', 'mode', 'requests', 'concurrency']) {
+                document.getElementById(id).disabled = disabled;
+            }
+        }
+
+        function resetRunCounters(total) {
+            activeRequests = 0;
+            completedRequests = 0;
+            totalTime = 0;
+            successfulRequests = 0;
+            peakConcurrency = 0;
+            runTotal = total;
+            runStartedAt = 0;
+            document.getElementById('wirePeak').textContent = '';
+            updateStats();
+        }
+
         async function startBlasting() {
-            const { baseUrl, mode, concurrency } = readFormState();
+            const { baseUrl, mode, requests, concurrency } = readFormState();
             
             if (!baseUrl) {
                 alert('Please enter a base URL');
                 return;
             }
 
+            document.getElementById('requests').value = String(requests);
+            document.getElementById('concurrency').value = String(concurrency);
             syncUrlFromForm();
             
             // Remove trailing slash if present
             const cleanUrl = baseUrl.replace(/\/$/, '');
             
-            // Disable controls during blast
-            document.getElementById('startBtn').disabled = true;
-            document.getElementById('baseUrl').disabled = true;
-            document.getElementById('mode').disabled = true;
-            document.getElementById('concurrency').disabled = true;
-            
-            // Reset request tracking for this blast
-            const batchRequests = [];
-            
-            // Create exactly N concurrent requests where N = concurrency
-            const promises = [];
-            for (let i = 0; i < concurrency; i++) {
-                const requestData = {};
-                batchRequests.push(requestData);
-                promises.push(makeRequest(cleanUrl, mode, requestData));
+            setControlsDisabled(true);
+            clearResults();
+            resetRunCounters(requests);
+
+            if (performance.setResourceTimingBufferSize) {
+                performance.setResourceTimingBufferSize(Math.max(requests + 50, 250));
             }
-            
-            // Wait for all requests to complete
-            await Promise.all(promises);
-            
-            // Display results
-            for (const req of batchRequests) {
-                addResult(req.url, req.status, req.jsStartTime, req.startTime, req.endTime, req.duration, req.perfEntry, req.error);
+            if (performance.clearResourceTimings) {
+                performance.clearResourceTimings();
             }
-            
-            // Re-enable controls
-            document.getElementById('startBtn').disabled = false;
-            document.getElementById('baseUrl').disabled = false;
-            document.getElementById('mode').disabled = false;
-            document.getElementById('concurrency').disabled = false;
+
+            const batchRequests = new Array(requests);
+            let cursor = 0;
+            const workerCount = Math.min(concurrency, requests);
+
+            async function worker() {
+                while (cursor < requests) {
+                    const index = cursor++;
+                    const requestData = {};
+                    batchRequests[index] = requestData;
+                    await makeRequest(cleanUrl, mode, requestData);
+                }
+            }
+
+            runStartedAt = performance.now();
+            try {
+                await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+                const wirePeak = measureWirePeak(batchRequests.map(req => req && req.url).filter(Boolean));
+                document.getElementById('wirePeak').textContent = wirePeak == null
+                    ? 'on wire: needs Timing-Allow-Origin'
+                    : `on wire: ${wirePeak}`;
+                updateStats();
+
+                const container = document.getElementById('resultsContainer');
+                container.innerHTML = '';
+                const completed = batchRequests.filter(Boolean);
+                const shown = completed.slice(-MAX_VISIBLE_RESULTS);
+                for (const req of shown) {
+                    addResult(req.url, req.status, req.jsStartTime, req.startTime, req.endTime, req.duration, req.perfEntry, req.error);
+                }
+                if (completed.length > shown.length) {
+                    const note = document.createElement('div');
+                    note.className = 'field-hint';
+                    note.textContent = `Showing the last ${shown.length} of ${completed.length} requests.`;
+                    container.insertBefore(note, container.firstChild);
+                }
+            } finally {
+                setControlsDisabled(false);
+            }
         }
 
         function clearResults() {
@@ -693,14 +821,25 @@
             completedRequests = 0;
             totalTime = 0;
             successfulRequests = 0;
+            peakConcurrency = 0;
+            runTotal = 0;
+            runStartedAt = 0;
+            document.getElementById('wirePeak').textContent = '';
             updateStats();
         }
 
         loadFormFromUrl();
-        for (const id of ['baseUrl', 'mode', 'concurrency']) {
+        for (const id of ['baseUrl', 'mode', 'requests', 'concurrency']) {
             const field = document.getElementById(id);
             field.addEventListener('input', syncUrlFromForm);
-            field.addEventListener('change', syncUrlFromForm);
+            field.addEventListener('change', () => {
+                if (id === 'requests' || id === 'concurrency') {
+                    const state = readFormState();
+                    document.getElementById('requests').value = String(state.requests);
+                    document.getElementById('concurrency').value = String(state.concurrency);
+                }
+                syncUrlFromForm();
+            });
         }
     </script>
 </body>
