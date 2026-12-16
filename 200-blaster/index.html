@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>200 Blaster</title>
+    <link rel="stylesheet" href="blaster.css">
+</head>
+<body data-mode="pages">
+    <div class="container">
+        <header>
+            <div>
+                <h1>200 Blaster</h1>
+                <p class="subtitle">Unroll a sitemap, then blast every page URL.</p>
+            </div>
+            <nav class="modes">
+                <a href="index.html" data-mode-link="pages" aria-current="page">Pages</a>
+                <a href="media.html" data-mode-link="media">Media</a>
+            </nav>
+        </header>
+
+        <section class="panel">
+            <div class="form-row">
+                <div>
+                    <label for="siteUrl">Site or sitemap URL</label>
+                    <input id="siteUrl" type="url" placeholder="https://example.com" spellcheck="false" maxlength="2048">
+                </div>
+                <div>
+                    <label for="limit">Request limit</label>
+                    <input id="limit" type="number" min="1" max="100000" step="1" placeholder="all">
+                </div>
+                <div>
+                    <label for="concurrency">Concurrency</label>
+                    <input id="concurrency" type="number" min="1" max="500" step="1" value="10">
+                </div>
+            </div>
+            <p class="hint">A site URL reads robots.txt. A sitemap URL is unrolled, including nested indexes. Collection goes through fcors. Blasting requests the URLs directly. Request limit caps how many of those URLs are sent; leave it blank to send them all.</p>
+            <div class="actions">
+                <button type="button" id="collectBtn" class="primary">Collect sitemap</button>
+                <button type="button" id="collectMediaBtn" class="media-only">Collect media URLs</button>
+                <button type="button" id="blastBtn" class="primary" disabled>Blast page URLs</button>
+                <button type="button" id="stopBtn" class="danger" disabled>Stop</button>
+            </div>
+            <div class="counts">
+                <div>Pages <strong id="pageCount">0</strong></div>
+                <div class="media-only">Media <strong id="mediaCount">0</strong></div>
+            </div>
+            <div id="status" class="status" role="status"></div>
+            <ul id="preview" class="preview"></ul>
+        </section>
+
+        <section class="panel">
+            <div class="stats">
+                <div>
+                    <div class="stat-label">Completed</div>
+                    <div class="stat-value" id="completed">0</div>
+                    <div class="stat-note" id="completedGoal"></div>
+                </div>
+                <div>
+                    <div class="stat-label">In progress</div>
+                    <div class="stat-value" id="inProgress">0</div>
+                </div>
+                <div>
+                    <div class="stat-label">Peak concurrency</div>
+                    <div class="stat-value" id="peakConcurrency">0</div>
+                    <div class="stat-note" id="wirePeak" title="Overlap of requestStart to responseEnd. Cross-origin responses need Timing-Allow-Origin."></div>
+                </div>
+                <div>
+                    <div class="stat-label">Req/s</div>
+                    <div class="stat-value" id="reqRate">0/s</div>
+                </div>
+                <div>
+                    <div class="stat-label">Average</div>
+                    <div class="stat-value" id="avgTime">0ms</div>
+                </div>
+                <div>
+                    <div class="stat-label">OK rate</div>
+                    <div class="stat-value" id="okRate">0%</div>
+                </div>
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="results-head">
+                <h2>Results</h2>
+                <button type="button" id="clearBtn">Clear results</button>
+            </div>
+            <div id="results">
+                <div class="empty">Collect a sitemap, then blast.</div>
+            </div>
+        </section>
+    </div>
+    <script src="blaster.js"></script>
+</body>
+</html>
